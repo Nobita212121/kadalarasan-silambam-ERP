@@ -164,7 +164,11 @@ export function AttendanceManager() {
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200 w-fit">
           <button
             type="button"
-            onClick={() => setSubTab('daily')}
+            onClick={() => {
+              setSubTab('daily');
+              setError(null);
+              setFeedback(null);
+            }}
             className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               subTab === 'daily'
                 ? 'bg-navy-900 text-white shadow-xs'
@@ -175,7 +179,11 @@ export function AttendanceManager() {
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('monthly')}
+            onClick={() => {
+              setSubTab('monthly');
+              setError(null);
+              setFeedback(null);
+            }}
             className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               subTab === 'monthly'
                 ? 'bg-navy-900 text-white shadow-xs'
@@ -248,7 +256,7 @@ export function AttendanceManager() {
                 <input
                   type="date"
                   value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
+                  onChange={(e) => setSelectedDate(e.target.value || getTodayYMD())}
                   className="px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-navy-900"
                 />
               </label>
@@ -401,7 +409,7 @@ export function AttendanceManager() {
               <input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => setSelectedMonth(e.target.value || getCurrentYM())}
                 className="px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-navy-900"
               />
             </label>

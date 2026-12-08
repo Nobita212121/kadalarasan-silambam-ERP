@@ -50,6 +50,7 @@ export function FeeManager() {
   const [defaultPaymentMethod, setDefaultPaymentMethod] = useState<'Cash' | 'UPI' | 'Bank Transfer' | 'Card'>('Cash');
   const [markingStudentId, setMarkingStudentId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Set Monthly Fee Modal
   const [showFeeSettings, setShowFeeSettings] = useState(false);
@@ -161,6 +162,7 @@ export function FeeManager() {
   const handleSaveDefaultFee = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
+    setModalError(null);
     setError(null);
     try {
       await apiRequest('/admin/fees/settings', {
@@ -171,7 +173,7 @@ export function FeeManager() {
       setFeedback(`Default monthly training fee updated to ${formatINR(Number(newDefaultFee))}.`);
       await loadFees();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update default fee.');
+      setModalError(err instanceof Error ? err.message : 'Unable to update default fee.');
     } finally {
       setSubmitting(false);
     }
@@ -181,6 +183,7 @@ export function FeeManager() {
     e.preventDefault();
     if (!overrideTarget) return;
     setSubmitting(true);
+    setModalError(null);
     setError(null);
     try {
       await apiRequest('/admin/fees/override', {
@@ -195,7 +198,7 @@ export function FeeManager() {
       setFeedback(`Updated ${formatMonthName(selectedMonth)} fee for ${overrideTarget.name}.`);
       await loadFees();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save fee adjustment.');
+      setModalError(err instanceof Error ? err.message : 'Unable to save fee adjustment.');
     } finally {
       setSubmitting(false);
     }
@@ -216,7 +219,11 @@ export function FeeManager() {
             <button
               key={t.id}
               type="button"
-              onClick={() => setSubTab(t.id)}
+              onClick={() => {
+                setSubTab(t.id);
+                setError(null);
+                setFeedback(null);
+              }}
               className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 subTab === t.id
                   ? 'bg-navy-900 text-white shadow-xs'
@@ -237,7 +244,10 @@ export function FeeManager() {
           </div>
           <button
             type="button"
-            onClick={() => setShowFeeSettings(true)}
+            onClick={() => {
+              setModalError(null);
+              setShowFeeSettings(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition-colors whitespace-nowrap"
           >
             <Settings2 className="w-3.5 h-3.5" />
@@ -301,7 +311,7 @@ export function FeeManager() {
                 <input
                   type="month"
                   value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  onChange={(e) => setSelectedMonth(e.target.value || getCurrentYM())}
                   className="px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-900"
                 />
               </label>
@@ -422,6 +432,7 @@ export function FeeManager() {
                             onClick={() => {
                               setOverrideTarget(row);
                               setOverrideAmount(String(row.expected_fee));
+                              setModalError(null);
                             }}
                             className="text-slate-800 hover:text-navy-900 underline decoration-dotted underline-offset-2"
                             title="Adjust fee for this month"
@@ -496,18 +507,42 @@ export function FeeManager() {
 
       {subTab === 'history' && (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
               <span>Month</span>
               <input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => setSelectedMonth(e.target.value || getCurrentYM())}
                 className="px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-900"
               />
             </label>
-            <div className="text-xs text-slate-500 tabular-nums">
-              {payments.length} transactions in {formatMonthName(selectedMonth)}
+            <div className="flex items-center gap-4">
+              <div className="text-xs text-slate-500 tabular-nums">
+                {payments.length} transactions in {formatMonthName(selectedMonth)}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  exportToCSV(
+                    `kadalarasan-payments-${selectedMonth}.csv`,
+                    ['Receipt No', 'Student ID', 'Student Name', 'Payment Date', 'Method', 'Amount Paid', 'Notes'],
+                    payments.map((p) => [
+                      p.receipt_no,
+                      p.student_id,
+                      p.student_name || '',
+                      p.payment_date,
+                      p.payment_method,
+                      p.amount_paid,
+                      p.notes || '',
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export History CSV
+              </button>
             </div>
           </div>
 
@@ -690,6 +725,11 @@ export function FeeManager() {
               </button>
             </div>
             <form onSubmit={handleSaveDefaultFee} className="p-6 space-y-4">
+              {modalError && (
+                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                  {modalError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Standard Monthly Training Fee (INR)
@@ -752,6 +792,11 @@ export function FeeManager() {
               </button>
             </div>
             <form onSubmit={handleSaveOverride} className="p-6 space-y-4">
+              {modalError && (
+                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                  {modalError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Expected Fee for {formatMonthName(selectedMonth)} (INR)

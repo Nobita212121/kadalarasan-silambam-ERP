@@ -165,4 +165,5 @@ export interface AdminAccount {
   username: string;
   full_name: string;
   created_at: string;
+  envManaged?: boolean;
 }

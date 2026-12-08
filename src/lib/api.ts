@@ -1,5 +1,6 @@
 // In-memory auth token store (kept out of localStorage/sessionStorage for session security)
 let authToken: string | null = null;
+let onUnauthorized: ((message?: string) => void) | null = null;
 
 export function setAuthToken(token: string | null): void {
   authToken = token;
@@ -7,6 +8,10 @@ export function setAuthToken(token: string | null): void {
 
 export function getAuthToken(): string | null {
   return authToken;
+}
+
+export function setUnauthorizedHandler(handler: ((message?: string) => void) | null): void {
+  onUnauthorized = handler;
 }
 
 export async function apiRequest<T>(
@@ -41,6 +46,11 @@ export async function apiRequest<T>(
       typeof parsed.error === 'string'
         ? parsed.error
         : `Request failed with status ${response.status}`;
+
+    if (response.status === 401 && authToken && !path.startsWith('/auth/')) {
+      onUnauthorized?.(message);
+    }
+
     throw new Error(message);
   }
 
@@ -54,6 +64,9 @@ export async function downloadProtectedFile(path: string, filename: string): Pro
   }
   const response = await fetch(`/api${path}`, { headers });
   if (!response.ok) {
+    if (response.status === 401 && authToken) {
+      onUnauthorized?.('Session expired or invalid. Please sign in again.');
+    }
     throw new Error('Failed to download file.');
   }
   const blob = await response.blob();

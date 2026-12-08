@@ -1,23 +1,30 @@
 import { Award, Eye, EyeOff, Lock, Phone, ShieldCheck, UserCheck } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { apiRequest, setAuthToken } from '../lib/api';
 import type { AuthUser } from '../types';
 import { ACADEMY_BANNER_PATH, AcademyLogo } from './AcademyLogo';
 
 interface LoginPortalProps {
   onLoginSuccess: (user: AuthUser) => void;
+  initialNotice?: string | null;
 }
 
-export function LoginPortal({ onLoginSuccess }: LoginPortalProps) {
+export function LoginPortal({ onLoginSuccess, initialNotice = null }: LoginPortalProps) {
   const [portalMode, setPortalMode] = useState<'admin' | 'student'>('admin');
   const [username, setUsername] = useState('');
   const [studentId, setStudentId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialNotice);
   const [bannerError, setBannerError] = useState(false);
   const [showTestInfo, setShowTestInfo] = useState(false);
+
+  useEffect(() => {
+    if (initialNotice) {
+      setError(initialNotice);
+    }
+  }, [initialNotice]);
 
   const handlePortalSwitch = (mode: 'admin' | 'student') => {
     setPortalMode(mode);

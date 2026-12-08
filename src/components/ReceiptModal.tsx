@@ -1,4 +1,5 @@
 import { Printer, X } from 'lucide-react';
+import { useEffect } from 'react';
 import { formatDateReadable, formatINR, formatMonthName } from '../lib/api';
 import type { ReceiptDetail } from '../types';
 import { AcademyLogo } from './AcademyLogo';
@@ -9,6 +10,15 @@ interface ReceiptModalProps {
 }
 
 export function ReceiptModal({ receipt, onClose }: ReceiptModalProps) {
+  useEffect(() => {
+    if (!receipt) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [receipt, onClose]);
+
   if (!receipt) return null;
 
   return (

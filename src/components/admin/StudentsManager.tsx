@@ -14,8 +14,10 @@ export function StudentsManager() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [batchFilter, setBatchFilter] = useState('all');
 
+  const [defaultMonthlyFee, setDefaultMonthlyFee] = useState(1000);
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [editingStudent, setEditingStudent] = useState<StudentRecord | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Form fields
   const [name, setName] = useState('');
@@ -31,6 +33,19 @@ export function StudentsManager() {
   // Reset password modal
   const [resetTarget, setResetTarget] = useState<StudentRecord | null>(null);
   const [newPassword, setNewPassword] = useState('');
+
+  // Delete confirmation modal
+  const [deleteTarget, setDeleteTarget] = useState<StudentRecord | null>(null);
+
+  useEffect(() => {
+    apiRequest<{ defaultMonthlyFee: number }>('/public/academy')
+      .then((res) => {
+        if (typeof res.defaultMonthlyFee === 'number') {
+          setDefaultMonthlyFee(res.defaultMonthlyFee);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const loadStudents = async () => {
     setLoading(true);
@@ -69,9 +84,9 @@ export function StudentsManager() {
     setJoiningDate(getTodayYMD());
     setAddress('');
     setBatch('Evening');
-    setMonthlyFee('1000');
+    setMonthlyFee(String(defaultMonthlyFee));
     setPassword('silambam123');
-    setError(null);
+    setModalError(null);
   };
 
   const openEditModal = (st: StudentRecord) => {
@@ -83,13 +98,14 @@ export function StudentsManager() {
     setJoiningDate(st.joining_date);
     setAddress(st.address);
     setBatch(st.batch);
-    setMonthlyFee(String(st.monthly_fee ?? 1000));
-    setError(null);
+    setMonthlyFee(String(st.monthly_fee ?? defaultMonthlyFee));
+    setModalError(null);
   };
 
   const handleSaveStudent = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
+    setModalError(null);
     setError(null);
     setFeedback(null);
 
@@ -99,8 +115,8 @@ export function StudentsManager() {
           method: 'POST',
           body: JSON.stringify({
             name,
-            mobile,
-            parent_contact: parentContact,
+            mobile: mobile.trim(),
+            parent_contact: parentContact.trim(),
             joining_date: joiningDate,
             address,
             batch,
@@ -116,8 +132,8 @@ export function StudentsManager() {
           method: 'PUT',
           body: JSON.stringify({
             name,
-            mobile,
-            parent_contact: parentContact,
+            mobile: mobile.trim(),
+            parent_contact: parentContact.trim(),
             joining_date: joiningDate,
             address,
             batch,
@@ -130,7 +146,7 @@ export function StudentsManager() {
       setModalMode(null);
       await loadStudents();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save student record.');
+      setModalError(err instanceof Error ? err.message : 'Unable to save student record.');
     } finally {
       setSubmitting(false);
     }
@@ -152,18 +168,24 @@ export function StudentsManager() {
     }
   };
 
-  const handleDeleteStudent = async (st: StudentRecord) => {
+  const handleDeleteStudent = async () => {
+    if (!deleteTarget) return;
+    setSubmitting(true);
+    setModalError(null);
     setError(null);
     setFeedback(null);
     try {
       const res = await apiRequest<{ message: string }>(
-        `/admin/students/${encodeURIComponent(st.student_id)}`,
+        `/admin/students/${encodeURIComponent(deleteTarget.student_id)}`,
         { method: 'DELETE' }
       );
       setFeedback(res.message);
+      setDeleteTarget(null);
       await loadStudents();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete student.');
+      setModalError(err instanceof Error ? err.message : 'Unable to delete student.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -171,7 +193,7 @@ export function StudentsManager() {
     e.preventDefault();
     if (!resetTarget) return;
     setSubmitting(true);
-    setError(null);
+    setModalError(null);
     try {
       await apiRequest(
         `/admin/students/${encodeURIComponent(resetTarget.student_id)}/reset-password`,
@@ -184,7 +206,7 @@ export function StudentsManager() {
       setResetTarget(null);
       setNewPassword('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reset password.');
+      setModalError(err instanceof Error ? err.message : 'Failed to reset password.');
     } finally {
       setSubmitting(false);
     }
@@ -310,7 +332,7 @@ export function StudentsManager() {
                       </div>
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                      {formatINR(st.monthly_fee ?? 1000)}
+                      {formatINR(st.monthly_fee ?? defaultMonthlyFee)}
                     </td>
                     <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
                       <span
@@ -336,6 +358,7 @@ export function StudentsManager() {
                           onClick={() => {
                             setResetTarget(st);
                             setNewPassword('');
+                            setModalError(null);
                           }}
                           className="p-2 text-slate-600 hover:text-navy-900 hover:bg-slate-100 rounded-lg transition-colors"
                           title="Reset student password"
@@ -360,7 +383,10 @@ export function StudentsManager() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteStudent(st)}
+                          onClick={() => {
+                            setDeleteTarget(st);
+                            setModalError(null);
+                          }}
                           className="p-2 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
                           title="Delete student permanently"
                         >
@@ -406,6 +432,11 @@ export function StudentsManager() {
             </div>
 
             <form onSubmit={handleSaveStudent} className="p-6 space-y-4">
+              {modalError && (
+                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                  {modalError}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -570,6 +601,11 @@ export function StudentsManager() {
               </button>
             </div>
             <form onSubmit={handleResetPassword} className="p-6 space-y-4">
+              {modalError && (
+                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                  {modalError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   New Password (minimum 6 characters)
@@ -601,6 +637,61 @@ export function StudentsManager() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
+            <div className="flex items-center justify-between px-6 py-4 bg-red-700 text-white">
+              <div>
+                <h3 className="text-base font-semibold">Delete Student Permanently</h3>
+                <p className="text-xs text-red-100 font-mono mt-0.5">
+                  {deleteTarget.name} · {deleteTarget.student_id}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="p-1.5 text-red-100 hover:text-white rounded-lg"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {modalError && (
+                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
+                  {modalError}
+                </div>
+              )}
+              <p className="text-sm text-slate-700">
+                Deleting <strong>{deleteTarget.name}</strong> will permanently remove their profile, attendance history, and fee payment records. Consider deactivating the student instead if you want to keep historical records.
+              </p>
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleDeleteStudent}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-60 rounded-lg"
+                >
+                  {submitting ? 'Deleting...' : 'Delete Permanently'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

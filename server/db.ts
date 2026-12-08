@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -239,14 +240,16 @@ export function generateNextReceiptNo(paymentDate: string): string {
   const ymCompact = paymentDate.slice(0, 7).replace('-', '');
   const prefix = `RCP-${ymCompact}-`;
   const rows = db
-    .prepare('SELECT receipt_no FROM fee_payments WHERE receipt_no LIKE ? ORDER BY receipt_no DESC LIMIT 1')
+    .prepare('SELECT receipt_no FROM fee_payments WHERE receipt_no LIKE ?')
     .all(`${prefix}%`) as Array<{ receipt_no: string }>;
 
   let maxNum = 0;
-  if (rows.length > 0) {
-    const part = rows[0].receipt_no.slice(prefix.length);
+  for (const r of rows) {
+    const part = r.receipt_no.slice(prefix.length);
     const n = Number.parseInt(part, 10);
-    if (!Number.isNaN(n)) maxNum = n;
+    if (!Number.isNaN(n) && n > maxNum) {
+      maxNum = n;
+    }
   }
   return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
 }
@@ -362,7 +365,8 @@ export function createBackupSnapshot(createdBy: string): {
   };
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const filename = `kadalarasan-backup-${stamp}.json`;
+  const suffix = crypto.randomBytes(2).toString('hex');
+  const filename = `kadalarasan-backup-${stamp}-${suffix}.json`;
   const resolvedPath = path.resolve(BACKUPS_DIR, filename);
   if (!resolvedPath.startsWith(BACKUPS_DIR + path.sep)) {
     throw new Error('Invalid backup target path');

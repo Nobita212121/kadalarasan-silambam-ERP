@@ -93,6 +93,12 @@ export function StudentPortal({ user, onLogout }: StudentPortalProps) {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const handleTabSwitch = (tab: 'overview' | 'attendance' | 'fees' | 'security') => {
+    setActiveTab(tab);
+    setError(null);
+    setFeedback(null);
+  };
+
   useEffect(() => {
     apiRequest<StudentDashboardResponse>('/student/dashboard')
       .then(setDashboard)
@@ -179,7 +185,7 @@ export function StudentPortal({ user, onLogout }: StudentPortalProps) {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleTabSwitch(item.id)}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                     isActive
                       ? 'bg-white text-navy-900 font-semibold'
@@ -236,7 +242,7 @@ export function StudentPortal({ user, onLogout }: StudentPortalProps) {
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab(item.id);
+                        handleTabSwitch(item.id);
                         setMobileMenuOpen(false);
                       }}
                       className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-lg text-sm font-medium ${
@@ -302,6 +308,12 @@ export function StudentPortal({ user, onLogout }: StudentPortalProps) {
           {error && (
             <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
               {error}
+            </div>
+          )}
+
+          {activeTab === 'overview' && !dashboard && !error && (
+            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+              Loading your student profile...
             </div>
           )}
 
@@ -408,7 +420,7 @@ export function StudentPortal({ user, onLogout }: StudentPortalProps) {
                   <input
                     type="month"
                     value={attendanceMonth}
-                    onChange={(e) => setAttendanceMonth(e.target.value)}
+                    onChange={(e) => setAttendanceMonth(e.target.value || getCurrentYM())}
                     className="px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-navy-900"
                   />
                 </label>
@@ -428,7 +440,8 @@ export function StudentPortal({ user, onLogout }: StudentPortalProps) {
               </div>
 
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <table className="w-full text-sm text-left">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
                     <tr>
                       <th className="py-3 px-4">Training Date</th>
@@ -476,7 +489,14 @@ export function StudentPortal({ user, onLogout }: StudentPortalProps) {
                     )}
                   </tbody>
                 </table>
+                </div>
               </div>
+            </div>
+          )}
+
+          {activeTab === 'fees' && !feesData && !error && (
+            <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
+              Loading your fee records...
             </div>
           )}
 

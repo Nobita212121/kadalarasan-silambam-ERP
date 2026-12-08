@@ -22,11 +22,20 @@ import {
 } from './db.ts';
 
 function isValidYMD(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
 }
 
 function isValidYM(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}$/.test(value);
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const [y, m] = value.split('-').map(Number);
+  return Number.isInteger(y) && y >= 1900 && y <= 2100 && Number.isInteger(m) && m >= 1 && m <= 12;
 }
 
 function currentYM(): string {
@@ -61,6 +70,54 @@ function listMonthsBetween(startYM: string, endYM: string): string[] {
     guard += 1;
   }
   return months;
+}
+
+function isEnvManagedAdmin(username: string): boolean {
+  const envAdminUser = process.env.ADMIN_USERNAME?.trim();
+  const envAdminPass = process.env.ADMIN_PASSWORD?.trim();
+  return Boolean(envAdminUser && envAdminPass && username.toLowerCase() === envAdminUser.toLowerCase());
+}
+
+function verifyActiveAdmin(req: AuthenticatedRequest, res: express.Response, next: express.NextFunction): void {
+  requireAdmin(req, res, () => {
+    const username = req.user?.username;
+    if (!username) {
+      res.status(401).json({ error: 'Invalid session. Please sign in again.' });
+      return;
+    }
+    if (isEnvManagedAdmin(username)) {
+      next();
+      return;
+    }
+    const admin = db.prepare('SELECT id FROM admins WHERE username = ?').get(username) as { id: number } | undefined;
+    if (!admin) {
+      res.status(401).json({ error: 'Administrator account no longer active. Please sign in again.' });
+      return;
+    }
+    next();
+  });
+}
+
+function verifyActiveStudent(req: AuthenticatedRequest, res: express.Response, next: express.NextFunction): void {
+  requireStudent(req, res, () => {
+    const studentId = req.user?.studentId;
+    if (!studentId) {
+      res.status(401).json({ error: 'Invalid session. Please sign in again.' });
+      return;
+    }
+    const student = db
+      .prepare('SELECT status FROM students WHERE student_id = ?')
+      .get(studentId) as { status: 'active' | 'inactive' } | undefined;
+    if (!student) {
+      res.status(401).json({ error: 'Student account not found. Please sign in again.' });
+      return;
+    }
+    if (student.status !== 'active') {
+      res.status(401).json({ error: 'Student account is inactive. Please contact Master Moorthi (9840161381).' });
+      return;
+    }
+    next();
+  });
 }
 
 export function registerRoutes(app: express.Express): void {
@@ -193,7 +250,7 @@ export function registerRoutes(app: express.Express): void {
   // ==========================================
   // ADMIN ROUTES
   // ==========================================
-  api.get('/admin/dashboard', requireAuth, requireAdmin, (req, res) => {
+  api.get('/admin/dashboard', requireAuth, verifyActiveAdmin, (req, res) => {
     const month = isValidYM(req.query.month) ? req.query.month : currentYM();
     const date = isValidYMD(req.query.date) ? req.query.date : currentYMD();
 
@@ -249,13 +306,14 @@ export function registerRoutes(app: express.Express): void {
       });
     }
 
-    // Monthly attendance stats for selected month
+    // Monthly attendance stats for selected month (active students)
     const monthAttendance = db
       .prepare(
-        `SELECT status, COUNT(*) as cnt
-         FROM attendance
-         WHERE substr(date, 1, 7) = ?
-         GROUP BY status`
+        `SELECT a.status, COUNT(*) as cnt
+         FROM attendance a
+         JOIN students s ON s.student_id = a.student_id
+         WHERE substr(a.date, 1, 7) = ? AND s.status = 'active'
+         GROUP BY a.status`
       )
       .all(month) as Array<{ status: string; cnt: number }>;
 
@@ -311,7 +369,7 @@ export function registerRoutes(app: express.Express): void {
   });
 
   // STUDENT MANAGEMENT
-  api.get('/admin/students', requireAuth, requireAdmin, (req, res) => {
+  api.get('/admin/students', requireAuth, verifyActiveAdmin, (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'all';
     const batchFilter = typeof req.query.batch === 'string' ? req.query.batch : 'all';
@@ -342,7 +400,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ students, nextStudentId: generateNextStudentId() });
   });
 
-  api.post('/admin/students', requireAuth, requireAdmin, (req, res) => {
+  api.post('/admin/students', requireAuth, verifyActiveAdmin, (req, res) => {
     const {
       name,
       mobile,
@@ -424,7 +482,7 @@ export function registerRoutes(app: express.Express): void {
     res.status(201).json({ student: created });
   });
 
-  api.put('/admin/students/:studentId', requireAuth, requireAdmin, (req, res) => {
+  api.put('/admin/students/:studentId', requireAuth, verifyActiveAdmin, (req, res) => {
     const targetId = req.params.studentId;
     const existing = db
       .prepare('SELECT student_id FROM students WHERE student_id = ?')
@@ -495,7 +553,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ student: updated });
   });
 
-  api.patch('/admin/students/:studentId/status', requireAuth, requireAdmin, (req, res) => {
+  api.patch('/admin/students/:studentId/status', requireAuth, verifyActiveAdmin, (req, res) => {
     const targetId = req.params.studentId;
     const { status } = req.body ?? {};
     if (status !== 'active' && status !== 'inactive') {
@@ -512,7 +570,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ student_id: targetId, status });
   });
 
-  api.post('/admin/students/:studentId/reset-password', requireAuth, requireAdmin, (req, res) => {
+  api.post('/admin/students/:studentId/reset-password', requireAuth, verifyActiveAdmin, (req, res) => {
     const targetId = req.params.studentId;
     const { newPassword } = req.body ?? {};
     if (typeof newPassword !== 'string' || newPassword.trim().length < 6) {
@@ -529,7 +587,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ message: `Password updated for ${targetId}.` });
   });
 
-  api.delete('/admin/students/:studentId', requireAuth, requireAdmin, (req, res) => {
+  api.delete('/admin/students/:studentId', requireAuth, verifyActiveAdmin, (req, res) => {
     const targetId = req.params.studentId;
     const result = db.prepare('DELETE FROM students WHERE student_id = ?').run(targetId);
     if (result.changes === 0) {
@@ -540,7 +598,7 @@ export function registerRoutes(app: express.Express): void {
   });
 
   // ATTENDANCE MANAGEMENT
-  api.get('/admin/attendance', requireAuth, requireAdmin, (req, res) => {
+  api.get('/admin/attendance', requireAuth, verifyActiveAdmin, (req, res) => {
     const date = isValidYMD(req.query.date) ? req.query.date : currentYMD();
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const batchFilter = typeof req.query.batch === 'string' ? req.query.batch : 'all';
@@ -569,7 +627,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ date, rows });
   });
 
-  api.post('/admin/attendance', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  api.post('/admin/attendance', requireAuth, verifyActiveAdmin, (req: AuthenticatedRequest, res) => {
     const { date, records } = req.body ?? {};
     if (!isValidYMD(date)) {
       res.status(400).json({ error: 'Valid attendance date (YYYY-MM-DD) is required.' });
@@ -605,6 +663,11 @@ export function registerRoutes(app: express.Express): void {
         upsert.run(rec.student_id, date, rec.status, remarks, markedBy);
         savedCount += 1;
       }
+      if (savedCount === 0) {
+        db.exec('ROLLBACK');
+        res.status(400).json({ error: 'No valid attendance records were provided.' });
+        return;
+      }
       db.exec('COMMIT');
       res.json({ date, savedCount });
     } catch (err) {
@@ -613,7 +676,7 @@ export function registerRoutes(app: express.Express): void {
     }
   });
 
-  api.get('/admin/attendance/monthly', requireAuth, requireAdmin, (req, res) => {
+  api.get('/admin/attendance/monthly', requireAuth, verifyActiveAdmin, (req, res) => {
     const month = isValidYM(req.query.month) ? req.query.month : currentYM();
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
     const studentIdFilter = typeof req.query.studentId === 'string' ? req.query.studentId.trim() : '';
@@ -689,7 +752,7 @@ export function registerRoutes(app: express.Express): void {
   });
 
   // MONTHLY FEE MANAGEMENT
-  api.get('/admin/fees', requireAuth, requireAdmin, (req, res) => {
+  api.get('/admin/fees', requireAuth, verifyActiveAdmin, (req, res) => {
     const month = isValidYM(req.query.month) ? req.query.month : currentYM();
     const statusFilter = typeof req.query.status === 'string' ? req.query.status : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
@@ -733,7 +796,7 @@ export function registerRoutes(app: express.Express): void {
     });
   });
 
-  api.put('/admin/fees/settings', requireAuth, requireAdmin, (req, res) => {
+  api.put('/admin/fees/settings', requireAuth, verifyActiveAdmin, (req, res) => {
     const { default_monthly_fee, academy_name, master_name, contact_number } = req.body ?? {};
     const fee = Number(default_monthly_fee);
     if (!Number.isFinite(fee) || fee < 0) {
@@ -760,7 +823,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ settings: getAcademySettings() });
   });
 
-  api.put('/admin/fees/override', requireAuth, requireAdmin, (req, res) => {
+  api.put('/admin/fees/override', requireAuth, verifyActiveAdmin, (req, res) => {
     const { student_id, billing_month, expected_amount } = req.body ?? {};
     if (typeof student_id !== 'string' || !isValidYM(billing_month)) {
       res.status(400).json({ error: 'Valid student_id and billing_month (YYYY-MM) are required.' });
@@ -782,7 +845,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ student_id, billing_month, expected_amount: Math.round(amt) });
   });
 
-  api.post('/admin/fees/mark-status', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  api.post('/admin/fees/mark-status', requireAuth, verifyActiveAdmin, (req: AuthenticatedRequest, res) => {
     const { student_id, billing_month, status, payment_method, payment_date } = req.body ?? {};
     if (typeof student_id !== 'string' || !student_id.trim()) {
       res.status(400).json({ error: 'Student ID is required.' });
@@ -866,7 +929,7 @@ export function registerRoutes(app: express.Express): void {
     });
   });
 
-  api.post('/admin/fees/payments', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  api.post('/admin/fees/payments', requireAuth, verifyActiveAdmin, (req: AuthenticatedRequest, res) => {
     const { student_id, billing_month, amount_paid, payment_date, payment_method, notes } = req.body ?? {};
 
     if (typeof student_id !== 'string' || !student_id.trim()) {
@@ -916,7 +979,7 @@ export function registerRoutes(app: express.Express): void {
     res.status(201).json({ receiptNo });
   });
 
-  api.get('/admin/fees/receipt/:receiptNo', requireAuth, requireAdmin, (req, res) => {
+  api.get('/admin/fees/receipt/:receiptNo', requireAuth, verifyActiveAdmin, (req, res) => {
     const receipt = buildReceiptPayload(req.params.receiptNo);
     if (!receipt) {
       res.status(404).json({ error: 'Receipt not found.' });
@@ -925,7 +988,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ receipt });
   });
 
-  api.get('/admin/fees/outstanding-report', requireAuth, requireAdmin, (_req, res) => {
+  api.get('/admin/fees/outstanding-report', requireAuth, verifyActiveAdmin, (_req, res) => {
     const todayYM = currentYM();
     const students = db
       .prepare(
@@ -933,6 +996,19 @@ export function registerRoutes(app: express.Express): void {
          FROM students WHERE status = 'active' ORDER BY student_id ASC`
       )
       .all() as unknown as StudentRow[];
+
+    const monthCache = new Map<string, Map<string, ReturnType<typeof getMonthlyFeeSummary>[number]>>();
+    const getCachedMonthMap = (ym: string) => {
+      let byStudent = monthCache.get(ym);
+      if (!byStudent) {
+        byStudent = new Map();
+        for (const row of getMonthlyFeeSummary(ym, true)) {
+          byStudent.set(row.student_id, row);
+        }
+        monthCache.set(ym, byStudent);
+      }
+      return byStudent;
+    };
 
     const report = students
       .map((s) => {
@@ -943,8 +1019,7 @@ export function registerRoutes(app: express.Express): void {
         const unpaidMonths: Array<{ month: string; expected: number; paid: number; balance: number }> = [];
 
         for (const m of months) {
-          const monthRows = getMonthlyFeeSummary(m, true);
-          const row = monthRows.find((r) => r.student_id === s.student_id);
+          const row = getCachedMonthMap(m).get(s.student_id);
           if (row) {
             totalExpected += row.expected_fee;
             totalPaid += row.amount_paid;
@@ -976,20 +1051,20 @@ export function registerRoutes(app: express.Express): void {
   });
 
   // DATABASE BACKUPS & SETTINGS
-  api.get('/admin/backups', requireAuth, requireAdmin, (_req, res) => {
+  api.get('/admin/backups', requireAuth, verifyActiveAdmin, (_req, res) => {
     const rows = db
       .prepare('SELECT id, filename, backup_type, record_count, created_by, created_at FROM backups ORDER BY id DESC LIMIT 25')
       .all();
     res.json({ backups: rows });
   });
 
-  api.post('/admin/backups', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  api.post('/admin/backups', requireAuth, verifyActiveAdmin, (req: AuthenticatedRequest, res) => {
     const createdBy = req.user?.fullName || 'Master Moorthi';
     const snapshot = createBackupSnapshot(createdBy);
     res.status(201).json({ backup: snapshot });
   });
 
-  api.get('/admin/backups/:filename/download', requireAuth, requireAdmin, (req, res) => {
+  api.get('/admin/backups/:filename/download', requireAuth, verifyActiveAdmin, (req, res) => {
     const filename = req.params.filename;
     if (!/^[a-zA-Z0-9._-]+\.json$/.test(filename)) {
       res.status(400).json({ error: 'Invalid backup filename.' });
@@ -1007,7 +1082,7 @@ export function registerRoutes(app: express.Express): void {
     res.download(resolvedPath, filename);
   });
 
-  api.post('/admin/backups/restore', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  api.post('/admin/backups/restore', requireAuth, verifyActiveAdmin, (req: AuthenticatedRequest, res) => {
     const backup = req.body;
     if (!backup || typeof backup !== 'object' || !backup.data || !Array.isArray(backup.data.students)) {
       res.status(400).json({ error: 'Invalid backup JSON payload.' });
@@ -1045,15 +1120,22 @@ export function registerRoutes(app: express.Express): void {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const st of students) {
+        if (!st || typeof st !== 'object' || typeof st.student_id !== 'string' || !st.student_id.trim()) {
+          throw new Error('Backup contains an invalid student record.');
+        }
+        const parsedFee =
+          st.monthly_fee !== null && st.monthly_fee !== undefined && Number.isFinite(Number(st.monthly_fee))
+            ? Math.max(0, Math.round(Number(st.monthly_fee)))
+            : null;
         insStudent.run(
-          String(st.student_id),
-          String(st.name),
-          String(st.mobile),
-          String(st.parent_contact),
-          String(st.joining_date),
-          String(st.address),
-          String(st.batch || 'Evening'),
-          st.monthly_fee !== null && st.monthly_fee !== undefined ? Number(st.monthly_fee) : 1000,
+          String(st.student_id).trim(),
+          String(st.name || 'Student').trim(),
+          String(st.mobile || ''),
+          String(st.parent_contact || ''),
+          isValidYMD(st.joining_date) ? st.joining_date : currentYMD(),
+          String(st.address || ''),
+          ['Morning', 'Evening', 'Weekend'].includes(String(st.batch)) ? String(st.batch) : 'Evening',
+          parsedFee,
           st.status === 'inactive' ? 'inactive' : 'active',
           String(st.password_hash || hashPassword('silambam123')),
           String(st.created_at || new Date().toISOString()),
@@ -1116,7 +1198,7 @@ export function registerRoutes(app: express.Express): void {
     }
   });
 
-  api.post('/admin/change-password', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  api.post('/admin/change-password', requireAuth, verifyActiveAdmin, (req: AuthenticatedRequest, res) => {
     const { currentPassword, newPassword } = req.body ?? {};
     if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
       res.status(400).json({ error: 'Current password and new password (min 6 characters) are required.' });
@@ -1127,11 +1209,15 @@ export function registerRoutes(app: express.Express): void {
       res.status(401).json({ error: 'Invalid session.' });
       return;
     }
+    if (isEnvManagedAdmin(username)) {
+      res.status(400).json({ error: 'Password for environment-configured administrator must be updated in environment secrets.' });
+      return;
+    }
     const admin = db
       .prepare('SELECT id, password_hash FROM admins WHERE username = ?')
       .get(username) as { id: number; password_hash: string } | undefined;
     if (!admin) {
-      res.status(400).json({ error: 'Password for environment-configured administrator must be updated in environment secrets.' });
+      res.status(404).json({ error: 'Administrator account not found.' });
       return;
     }
     if (!verifyPassword(currentPassword, admin.password_hash)) {
@@ -1143,14 +1229,22 @@ export function registerRoutes(app: express.Express): void {
   });
 
   // ADMINISTRATOR ACCOUNTS MANAGEMENT
-  api.get('/admin/admins', requireAuth, requireAdmin, (_req, res) => {
-    const admins = db
-      .prepare('SELECT id, username, full_name, created_at FROM admins ORDER BY id ASC')
-      .all();
+  api.get('/admin/admins', requireAuth, verifyActiveAdmin, (_req, res) => {
+    const admins = (
+      db.prepare('SELECT id, username, full_name, created_at FROM admins ORDER BY id ASC').all() as Array<{
+        id: number;
+        username: string;
+        full_name: string;
+        created_at: string;
+      }>
+    ).map((a) => ({
+      ...a,
+      envManaged: isEnvManagedAdmin(a.username),
+    }));
     res.json({ admins });
   });
 
-  api.post('/admin/admins', requireAuth, requireAdmin, (req, res) => {
+  api.post('/admin/admins', requireAuth, verifyActiveAdmin, (req, res) => {
     const { username, full_name, password } = req.body ?? {};
     if (typeof full_name !== 'string' || full_name.trim().length < 2) {
       res.status(400).json({ error: 'Administrator full name is required (min 2 characters).' });
@@ -1182,12 +1276,17 @@ export function registerRoutes(app: express.Express): void {
 
     const created = db
       .prepare('SELECT id, username, full_name, created_at FROM admins WHERE id = ?')
-      .get(Number(result.lastInsertRowid));
+      .get(Number(result.lastInsertRowid)) as {
+      id: number;
+      username: string;
+      full_name: string;
+      created_at: string;
+    };
 
-    res.status(201).json({ admin: created });
+    res.status(201).json({ admin: { ...created, envManaged: isEnvManagedAdmin(created.username) } });
   });
 
-  api.post('/admin/admins/:id/reset-password', requireAuth, requireAdmin, (req, res) => {
+  api.post('/admin/admins/:id/reset-password', requireAuth, verifyActiveAdmin, (req, res) => {
     const targetId = Number(req.params.id);
     const { newPassword } = req.body ?? {};
     if (!Number.isInteger(targetId) || targetId <= 0) {
@@ -1198,17 +1297,27 @@ export function registerRoutes(app: express.Express): void {
       res.status(400).json({ error: 'New password must be at least 6 characters.' });
       return;
     }
-    const result = db
-      .prepare('UPDATE admins SET password_hash = ? WHERE id = ?')
-      .run(hashPassword(newPassword.trim()), targetId);
-    if (result.changes === 0) {
+    const target = db
+      .prepare('SELECT id, username FROM admins WHERE id = ?')
+      .get(targetId) as { id: number; username: string } | undefined;
+    if (!target) {
       res.status(404).json({ error: 'Administrator account not found.' });
       return;
     }
+    if (isEnvManagedAdmin(target.username)) {
+      res.status(400).json({
+        error: 'This administrator password is managed via environment secrets.',
+      });
+      return;
+    }
+    db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(
+      hashPassword(newPassword.trim()),
+      targetId
+    );
     res.json({ message: 'Administrator password reset successfully.' });
   });
 
-  api.delete('/admin/admins/:id', requireAuth, requireAdmin, (req: AuthenticatedRequest, res) => {
+  api.delete('/admin/admins/:id', requireAuth, verifyActiveAdmin, (req: AuthenticatedRequest, res) => {
     const targetId = Number(req.params.id);
     if (!Number.isInteger(targetId) || targetId <= 0) {
       res.status(400).json({ error: 'Invalid administrator ID.' });
@@ -1241,7 +1350,7 @@ export function registerRoutes(app: express.Express): void {
   // ==========================================
   // STUDENT SELF-SERVICE ROUTES (STRICT ISOLATION)
   // ==========================================
-  api.get('/student/dashboard', requireAuth, requireStudent, (req: AuthenticatedRequest, res) => {
+  api.get('/student/dashboard', requireAuth, verifyActiveStudent, (req: AuthenticatedRequest, res) => {
     const studentId = req.user!.studentId!;
     const month = isValidYM(req.query.month) ? req.query.month : currentYM();
 
@@ -1273,15 +1382,15 @@ export function registerRoutes(app: express.Express): void {
     const attendancePercentage =
       totalMarked > 0 ? Math.round((presentDays / totalMarked) * 1000) / 10 : 0;
 
-    // Fee summary for current month & cumulative pending balance
+    // Fee summary for selected month & cumulative pending balance
     const startYM = profile.joining_date.slice(0, 7);
     const months = listMonthsBetween(startYM, currentYM());
     let totalPendingAllMonths = 0;
     let currentMonthFee = {
-      expected_fee: profile.monthly_fee ?? getAcademySettings().default_monthly_fee,
+      expected_fee: 0,
       amount_paid: 0,
-      pending_balance: profile.monthly_fee ?? getAcademySettings().default_monthly_fee,
-      fee_status: 'Unpaid' as 'Paid' | 'Partially Paid' | 'Unpaid',
+      pending_balance: 0,
+      fee_status: 'Paid' as 'Paid' | 'Unpaid',
     };
 
     for (const m of months) {
@@ -1289,14 +1398,19 @@ export function registerRoutes(app: express.Express): void {
       const found = mRows.find((r) => r.student_id === studentId);
       if (found) {
         totalPendingAllMonths += found.pending_balance;
-        if (m === month) {
-          currentMonthFee = {
-            expected_fee: found.expected_fee,
-            amount_paid: found.amount_paid,
-            pending_balance: found.pending_balance,
-            fee_status: found.fee_status,
-          };
-        }
+      }
+    }
+
+    if (month >= startYM) {
+      const selectedRows = getMonthlyFeeSummary(month, true);
+      const foundSelected = selectedRows.find((r) => r.student_id === studentId);
+      if (foundSelected) {
+        currentMonthFee = {
+          expected_fee: foundSelected.expected_fee,
+          amount_paid: foundSelected.amount_paid,
+          pending_balance: foundSelected.pending_balance,
+          fee_status: foundSelected.fee_status,
+        };
       }
     }
 
@@ -1319,7 +1433,7 @@ export function registerRoutes(app: express.Express): void {
     });
   });
 
-  api.get('/student/attendance', requireAuth, requireStudent, (req: AuthenticatedRequest, res) => {
+  api.get('/student/attendance', requireAuth, verifyActiveStudent, (req: AuthenticatedRequest, res) => {
     const studentId = req.user!.studentId!;
     const month = isValidYM(req.query.month) ? req.query.month : currentYM();
 
@@ -1358,7 +1472,7 @@ export function registerRoutes(app: express.Express): void {
     });
   });
 
-  api.get('/student/fees', requireAuth, requireStudent, (req: AuthenticatedRequest, res) => {
+  api.get('/student/fees', requireAuth, verifyActiveStudent, (req: AuthenticatedRequest, res) => {
     const studentId = req.user!.studentId!;
     const student = db
       .prepare('SELECT student_id, joining_date FROM students WHERE student_id = ?')
@@ -1409,7 +1523,7 @@ export function registerRoutes(app: express.Express): void {
     });
   });
 
-  api.get('/student/receipt/:receiptNo', requireAuth, requireStudent, (req: AuthenticatedRequest, res) => {
+  api.get('/student/receipt/:receiptNo', requireAuth, verifyActiveStudent, (req: AuthenticatedRequest, res) => {
     const receipt = buildReceiptPayload(req.params.receiptNo);
     if (!receipt) {
       res.status(404).json({ error: 'Receipt not found.' });
@@ -1422,7 +1536,7 @@ export function registerRoutes(app: express.Express): void {
     res.json({ receipt });
   });
 
-  api.post('/student/change-password', requireAuth, requireStudent, (req: AuthenticatedRequest, res) => {
+  api.post('/student/change-password', requireAuth, verifyActiveStudent, (req: AuthenticatedRequest, res) => {
     const { currentPassword, newPassword } = req.body ?? {};
     if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
       res.status(400).json({ error: 'Current password and new password (min 6 characters) are required.' });
