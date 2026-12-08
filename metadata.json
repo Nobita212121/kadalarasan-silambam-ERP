@@ -1,0 +1,6 @@
+{
+  "name": "Kadalarasan Silambam Academy ERP",
+  "description": "Digital attendance, student records, and monthly fee management ERP for Kadalarasan Silambam Sports & Martial Arts Academy led by Master Moorthi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
